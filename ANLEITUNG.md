@@ -10,7 +10,7 @@
 ## 2. Webseite (GitHub Pages)
 1. Erledigt: Repository `bierkasse` ist angelegt und enthält die App.
 2. `config.js` auf GitHub öffnen, Stift-Symbol, Supabase-URL und anon-Schlüssel eintragen, „Commit changes“.
-3. Erledigt: GitHub Pages ist eingeschaltet. Adresse: https://kenogeissler-alt.github.io/bierkasse/
+3. Im Repository **Settings → Pages**: Source „Deploy from a branch“, Branch `main`, Ordner `/ (root)`, „Save“. Nach 1–2 Minuten ist die App unter https://kenogeissler-alt.github.io/bierkasse/ erreichbar.
 
 ## 3. Login einstellen
 1. In Supabase **Authentication → URL Configuration**: bei „Site URL“ die GitHub-Pages-Adresse eintragen.
