@@ -384,8 +384,8 @@ Bierkassier`;
     <div class="print rechnung">
       <div class="rkopf"><h1>Rechnung Bierkasse</h1><div class="rnr">Nr. ${nr}<br>${datum}</div></div>
       <table class="radr"><tr><td><b>An:</b></td><td>Kassier (Philisterium)<br>Kassier (Aktivitas)</td></tr></table>
-      <p><b>Anlass:</b></p>
-      <p style="margin-top:40px"><b>${esc(anlass)}</b></p>
+      <p><b>Anlass:</b> ${esc(anlass)}</p>
+      <p style="margin-top:40px"><b>${esc(a.name)}</b></p>
       <table class="rtab"><tr><th>Art</th><th class="num">Anzahl</th><th class="num">Preis</th><th class="num">Gesamt</th></tr>
         ${zeilen.map((z) => `<tr><td>${esc(z[0])}</td><td class="num">${z[1]}</td><td class="num">${fmt(z[2])}</td><td class="num">${fmt(z[1] * z[2])}</td></tr>`).join("")}
         <tr><th>Summe</th><th></th><th></th><th class="num">${fmt(summe)}</th></tr></table>
