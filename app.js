@@ -596,6 +596,8 @@ async function linkSeite() {
 async function verwaltungSeite() {
   const [ms, rs] = await Promise.all([check(sb.from("mitglieder").select("*").order("name")), check(sb.from("rollen").select("*").order("email"))]);
   main.innerHTML = `<h1>Verwaltung</h1>
+    <div class="card"><h2>Sicherung</h2><p class="muted">Speichert alle Daten (Mitglieder, Buchungen, Abrechnungen, Preise, Meldungen, Einstellungen) als eine Datei in deinen Downloads.</p>
+      <button id="sicherung">Sicherung herunterladen</button> <span id="sichinfo" class="muted"></span></div>
     <div class="card"><h2>Preise</h2><table><tr><th>Gültig ab</th><th class="num">Bier</th><th class="num">Andere</th></tr>
       ${preise.slice().reverse().map((p) => `<tr><td>${dat(p.gueltig_ab)}</td><td class="num">${eur(p.bier)}</td><td class="num">${eur(p.andere)}</td></tr>`).join("")}</table>
       <form id="pf" class="row" style="margin-top:8px"><input type="date" id="pd" required><label>Bier <input type="number" step="0.01" id="pb" required></label><label>Andere <input type="number" step="0.01" id="pa" required></label><button>Neuer Preis</button></form></div>
@@ -631,6 +633,19 @@ async function verwaltungSeite() {
     await check(sb.from("mitglieder").update(upd).eq("id", tr.dataset.id));
     b.textContent = "✓";
   }));
+  document.getElementById("sicherung").onclick = async () => {
+    const info = document.getElementById("sichinfo");
+    info.textContent = "lädt …";
+    const tabellen = ["mitglieder", "buchungen", "abrechnungen", "preise", "einstellungen", "meldungen", "rollen"];
+    const daten = { erstellt: new Date().toISOString(), version: 1 };
+    const schluessel = { einstellungen: "schluessel", rollen: "user_id", preise: "gueltig_ab" };
+    for (const t of tabellen) daten[t] = await alle(() => sb.from(t).select("*").order(schluessel[t] || "id"));
+    const blob = new Blob([JSON.stringify(daten, null, 1)], { type: "application/json" });
+    const dl = document.createElement("a");
+    dl.href = URL.createObjectURL(blob); dl.download = `bierkasse-sicherung-${heute()}.json`;
+    document.body.appendChild(dl); dl.click(); dl.remove();
+    info.textContent = `gespeichert: ${tabellen.map((t) => `${daten[t].length} ${t}`).join(", ")}`;
+  };
 }
 
 start();
