@@ -1,0 +1,106 @@
+-- Bierkasse: Datenbankschema für Supabase (im SQL-Editor ausführen)
+
+create table mitglieder (
+  id bigint generated always as identity primary key,
+  name text not null,
+  biername text,
+  email text unique,
+  gruppe text not null check (gruppe in ('Bursch','Fuchs','Philister','Gast')),
+  aktiv boolean not null default true
+);
+
+create table preise (
+  id bigint generated always as identity primary key,
+  gueltig_ab date not null unique,
+  bier numeric(6,2) not null,     -- Bier, auch alkoholfrei
+  andere numeric(6,2) not null    -- andere Getränke
+);
+insert into preise (gueltig_ab, bier, andere) values ('2025-04-25', 1.10, 0.60);
+
+create table buchungen (
+  id bigint generated always as identity primary key,
+  mitglied_id bigint not null references mitglieder(id) on delete cascade,
+  datum date not null default current_date,
+  typ text not null check (typ in ('striche','einzahlung','zinsen','uebertrag','druck','sonstiges')),
+  bier int not null default 0,
+  andere int not null default 0,
+  betrag numeric(10,2) not null,  -- positiv = Guthaben, negativ = Schulden
+  text text,
+  erstellt_von uuid default auth.uid(),
+  erstellt_am timestamptz not null default now()
+);
+create index on buchungen (mitglied_id, datum);
+
+-- Couleurbesuche und Kneipen/Events, getrennt abgerechnet
+create table abrechnungen (
+  id bigint generated always as identity primary key,
+  art text not null check (art in ('couleur','event')),
+  datum date not null,
+  name text not null,             -- Verbindung bzw. Veranstaltung
+  bier int not null default 0,
+  andere int not null default 0,
+  faesser numeric(10,2),          -- Fasskosten (Events)
+  betrag numeric(10,2) not null,  -- negativ = offener Betrag
+  rechnung_am date,
+  ueberwiesen numeric(10,2),
+  ueberwiesen_am date,
+  anmerkung text,
+  erstellt_von uuid default auth.uid()
+);
+
+-- Rollen: admin = Bierkassier, kassier = darf buchen, mitglied = sieht nur eigenes Konto
+create table rollen (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  email text not null,
+  rolle text not null default 'mitglied' check (rolle in ('admin','kassier','mitglied'))
+);
+
+create or replace function meine_rolle() returns text language sql stable security definer set search_path = public as $$
+  select coalesce((select rolle from rollen where user_id = auth.uid()), 'keine')
+$$;
+create or replace function darf_buchen() returns boolean language sql stable as $$
+  select meine_rolle() in ('admin','kassier')
+$$;
+create or replace function mein_mitglied() returns bigint language sql stable security definer set search_path = public as $$
+  select m.id from mitglieder m join rollen r on lower(r.email) = lower(m.email) where r.user_id = auth.uid()
+$$;
+
+-- Neuer Login: Rolle 'mitglied' anlegen, wenn die E-Mail in der Mitgliederliste steht
+create or replace function neuer_login() returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from mitglieder where lower(email) = lower(new.email)) then
+    insert into rollen (user_id, email) values (new.id, new.email) on conflict do nothing;
+  end if;
+  return new;
+end $$;
+create trigger auf_neuen_login after insert on auth.users for each row execute function neuer_login();
+
+create view salden with (security_invoker = true) as
+  select m.*, coalesce(sum(b.betrag), 0)::numeric(10,2) as saldo, max(b.datum) as letzte_buchung
+  from mitglieder m left join buchungen b on b.mitglied_id = m.id
+  group by m.id;
+
+alter table mitglieder enable row level security;
+alter table preise enable row level security;
+alter table buchungen enable row level security;
+alter table abrechnungen enable row level security;
+alter table rollen enable row level security;
+
+create policy lesen on mitglieder for select using (darf_buchen() or id = mein_mitglied());
+create policy schreiben on mitglieder for all using (darf_buchen()) with check (darf_buchen());
+create policy lesen on buchungen for select using (darf_buchen() or mitglied_id = mein_mitglied());
+create policy schreiben on buchungen for all using (darf_buchen()) with check (darf_buchen());
+create policy lesen on abrechnungen for select using (darf_buchen());
+create policy schreiben on abrechnungen for all using (darf_buchen()) with check (darf_buchen());
+create policy lesen on preise for select using (auth.uid() is not null);
+create policy schreiben on preise for all using (meine_rolle() = 'admin') with check (meine_rolle() = 'admin');
+create policy lesen on rollen for select using (user_id = auth.uid() or meine_rolle() = 'admin');
+create policy schreiben on rollen for all using (meine_rolle() = 'admin') with check (meine_rolle() = 'admin');
+
+-- Bankverbindung für Mahnungen; nur für angemeldete Nutzer lesbar
+create table einstellungen (schluessel text primary key, wert text not null);
+alter table einstellungen enable row level security;
+create policy lesen on einstellungen for select using (auth.uid() is not null);
+create policy schreiben on einstellungen for all using (meine_rolle() = 'admin') with check (meine_rolle() = 'admin');
+-- Nach dem Anlegen im SQL-Editor mit echten Werten füllen:
+-- insert into einstellungen values ('kontoinhaber','...'),('iban','...'),('bic','...'),('bank','...');

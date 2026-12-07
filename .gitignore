@@ -1,0 +1,4 @@
+import_daten.sql
+*.xlsx
+*.xlsm
+*.json
