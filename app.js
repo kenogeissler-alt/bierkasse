@@ -45,14 +45,18 @@ async function check(p) {
 // ---------- Login ----------
 async function start() {
   const { data: { session } } = await sb.auth.getSession();
-  sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_IN" || ev === "SIGNED_OUT") location.reload(); });
+  // Nur neu laden, wenn sich der Anmeldestatus wirklich ändert (sonst Endlosschleife)
+  sb.auth.onAuthStateChange((ev, s) => {
+    if ((ev === "SIGNED_IN" && !session && s) || (ev === "SIGNED_OUT" && session)) location.replace(location.pathname);
+  });
   if (!session) return loginSeite();
+  if (location.hash.includes("access_token")) history.replaceState(null, "", location.pathname);
   rolle = (await sb.rpc("meine_rolle")).data || "keine";
   meinMitglied = (await sb.rpc("mein_mitglied")).data;
   preise = (await sb.from("preise").select("*").order("gueltig_ab")).data || [];
   ((await sb.from("einstellungen").select("*")).data || []).forEach((e) => (C[e.schluessel] = e.wert));
   document.getElementById("who").innerHTML = `${esc(session.user.email)} · ${esc(rolle)} <button class="sec" id="logout">Abmelden</button>`;
-  document.getElementById("logout").onclick = () => sb.auth.signOut();
+  document.getElementById("logout").onclick = async () => { await sb.auth.signOut(); location.replace(location.pathname); };
   baueNav();
   window.addEventListener("hashchange", route);
   route();
