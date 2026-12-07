@@ -126,12 +126,13 @@ const SEITEN = {
   druck: ["Bierliste drucken", darfBuchen, druckSeite],
   zinsen: ["Mahnung & Zinsen", darfBuchen, zinsSeite],
   links: ["Konto-Links", darfBuchen, linkSeite],
+  rechnung: ["Rechnung", darfBuchen, rechnungSeite],
   verwaltung: ["Verwaltung", () => rolle === "admin", verwaltungSeite],
 };
 
 function baueNav() {
   document.getElementById("nav").innerHTML = Object.entries(SEITEN)
-    .filter(([k, [, ok]]) => ok() && !(k === "konto" && !meinMitglied))
+    .filter(([k, [, ok]]) => ok() && k !== "rechnung" && !(k === "konto" && !meinMitglied))
     .map(([k, [t]]) => `<a href="#${k}" data-k="${k}">${esc(t)}</a>`).join("");
 }
 
@@ -308,7 +309,7 @@ async function abrechnungSeite(art = "couleur") {
       <input type="date" id="d" value="${heute()}" required>
       <input id="n" placeholder="${art === "couleur" ? "Verbindung / Chargenfahrt" : "Veranstaltung"}" required style="flex:1">
       <label>Bier <input type="number" id="b" min="0" value="0"></label><label>Andere <input type="number" id="a" min="0" value="0"></label>
-      ${art === "event" ? `<label>Fässer € <input type="number" step="0.01" id="fa" value="0" style="width:90px"></label>` : ""}
+      ${art === "event" ? `<label>Fässer <input type="number" id="fz" min="0" value="0"></label><label>à € <input type="number" step="0.01" id="fp" value="68" style="width:80px"></label><input id="ft" placeholder="Fass-Bezeichnung, z. B. 30L Fass Tegernseer" style="width:260px">` : ""}
       <button>Anlegen</button></form>
       <p class="muted">Betrag = Bier × ${eur(p.bier)} + Andere × ${eur(p.andere)}${art === "event" ? " + Fässer" : ""}. ${art === "couleur" ? "Rechnung geht an den Aktiven-Kassier." : ""}</p></div>
     <table><tr><th>Datum</th><th>Name</th><th class="num">Bier</th><th class="num">Andere</th><th class="num">Betrag</th><th>Rechnung am</th><th>Überwiesen</th><th>Anmerkung</th><th></th></tr>
@@ -316,13 +317,17 @@ async function abrechnungSeite(art = "couleur") {
       <td class="num ${cls(offen(a))}">${eur(a.betrag)}</td>
       <td><input type="date" data-k="rechnung_am" value="${a.rechnung_am || ""}"></td>
       <td><input type="number" step="0.01" data-k="ueberwiesen" value="${a.ueberwiesen ?? ""}" style="width:90px"> <input type="date" data-k="ueberwiesen_am" value="${a.ueberwiesen_am || ""}"></td>
-      <td><input data-k="anmerkung" value="${esc(a.anmerkung)}"></td><td><button class="sec" data-save>Speichern</button></td></tr>`).join("")}</table>`;
+      <td><input data-k="anmerkung" value="${esc(a.anmerkung)}"></td><td><button class="sec" data-save>Speichern</button> <a class="sec" href="#rechnung/${a.id}">Rechnung${a.rechnung_nr ? " Nr. " + a.rechnung_nr : ""}</a></td></tr>`).join("")}</table>`;
   document.getElementById("f").onsubmit = async (e) => {
     e.preventDefault();
     const datum = document.getElementById("d").value, pr = preisAm(datum);
     const bier = Number(document.getElementById("b").value) || 0, andere = Number(document.getElementById("a").value) || 0;
-    const faesser = art === "event" ? Number(document.getElementById("fa").value) || 0 : null;
-    await check(sb.from("abrechnungen").insert({ art, datum, name: document.getElementById("n").value, bier, andere, faesser, betrag: -r2(bier * pr.bier + andere * pr.andere + (faesser || 0)) }));
+    const fz = art === "event" ? Number(document.getElementById("fz").value) || 0 : 0;
+    const fp = art === "event" ? Number(document.getElementById("fp").value) || 0 : 0;
+    const faesser = fz ? r2(fz * fp) : null;
+    await check(sb.from("abrechnungen").insert({ art, datum, name: document.getElementById("n").value, bier, andere, faesser,
+      fass_anzahl: fz || null, fass_preis: fz ? fp : null, fass_text: fz ? (document.getElementById("ft").value || "Fass") : null,
+      betrag: -r2(bier * pr.bier + andere * pr.andere + (faesser || 0)) }));
     abrechnungSeite(art);
   };
   main.querySelectorAll("[data-save]").forEach((b) => b.onclick = async () => {
@@ -331,6 +336,66 @@ async function abrechnungSeite(art = "couleur") {
     await check(sb.from("abrechnungen").update(upd).eq("id", tr.dataset.id));
     b.textContent = "✓";
   });
+}
+
+// ---------- Rechnung für Veranstaltung / Couleurbesuch ----------
+async function rechnungSeite(id) {
+  id = Number(id);
+  const nr = await check(sb.rpc("rechnungsnummer", { aid: id }));
+  const a = await check(sb.from("abrechnungen").select("*").eq("id", id).single());
+  const p = preisAm(a.datum);
+  const zeilen = [];
+  if (a.bier) zeilen.push(["Bier", a.bier, Number(p.bier)]);
+  if (a.andere) zeilen.push(["Alkoholfrei / andere", a.andere, Number(p.andere)]);
+  if (a.fass_anzahl) zeilen.push([a.fass_text || "Fass", a.fass_anzahl, Number(a.fass_preis)]);
+  else if (Number(a.faesser)) zeilen.push(["Fässer", 1, Number(a.faesser)]);
+  if (!zeilen.length) zeilen.push([a.name, 1, -Number(a.betrag)]);
+  const summe = r2(zeilen.reduce((x, z) => x + z[1] * z[2], 0));
+  const datum = dat(heute());
+  const unterschrift = C.unterschrift || "";
+  const empf = (C.rechnung_empfaenger || "").split(",").map((x) => x.trim()).filter(Boolean);
+  const anlass = `${a.name}${a.datum ? " am " + dat(a.datum) : ""}`;
+  // Text für die Mail
+  const pad = (t, n) => String(t).padEnd(n), lpad = (t, n) => String(t).padStart(n);
+  const fmt = (n) => n.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+  const text = `Rechnung Bierkasse Nr. ${nr} vom ${datum}
+
+An: Kassier (Philisterium), Kassier (Aktivitas)
+
+Anlass: ${anlass}
+
+${pad("Art", 28)}${lpad("Anzahl", 8)}${lpad("Preis", 12)}${lpad("Gesamt", 12)}
+${zeilen.map((z) => pad(z[0], 28) + lpad(z[1], 8) + lpad(fmt(z[2]), 12) + lpad(fmt(z[1] * z[2]), 12)).join("\n")}
+${pad("Summe", 48)}${lpad(fmt(summe), 12)}
+
+Anmerkung: Preise pro Flasche (${fmt(Number(p.bier))} Bier / ${fmt(Number(p.andere))} alkoholfrei) bzw. pro Fass.
+Bitte um Überweisung von der Aktivenkasse an die Bierkasse.
+
+Mit bundesbrüderlichen Grüßen,
+c.f.v.!
+${unterschrift}
+Bierkassier`;
+  main.innerHTML = `
+    <div class="row noprint"><a href="#abrechnungen/${a.art}">← zurück</a>
+      <button onclick="window.print()">Drucken / PDF</button>
+      <a class="sec" id="mail" href="mailto:${empf.map(encodeURIComponent).join(",")}?subject=${encodeURIComponent(`Rechnung Bierkasse Nr. ${nr} – ${a.name}`)}&body=${encodeURIComponent(text)}">Per Mail senden</a>
+      <span class="muted">An: ${esc(empf.join(", ") || "keine Empfänger hinterlegt (Verwaltung)")}</span></div>
+    ${a.rechnung_am ? `<p class="muted noprint">Rechnung bereits verschickt am ${dat(a.rechnung_am)}.</p>` : ""}
+    <div class="print rechnung">
+      <div class="rkopf"><h1>Rechnung Bierkasse</h1><div class="rnr">Nr. ${nr}<br>${datum}</div></div>
+      <table class="radr"><tr><td><b>An:</b></td><td>Kassier (Philisterium)<br>Kassier (Aktivitas)</td></tr></table>
+      <p><b>Anlass:</b></p>
+      <p style="margin-top:40px"><b>${esc(anlass)}</b></p>
+      <table class="rtab"><tr><th>Art</th><th class="num">Anzahl</th><th class="num">Preis</th><th class="num">Gesamt</th></tr>
+        ${zeilen.map((z) => `<tr><td>${esc(z[0])}</td><td class="num">${z[1]}</td><td class="num">${fmt(z[2])}</td><td class="num">${fmt(z[1] * z[2])}</td></tr>`).join("")}
+        <tr><th>Summe</th><th></th><th></th><th class="num">${fmt(summe)}</th></tr></table>
+      <p style="margin-top:48px"><b>Anmerkung:</b> Preise pro Flasche (${fmt(Number(p.bier))} Bier / ${fmt(Number(p.andere))} alkoholfrei) bzw. pro Fass.</p>
+      <p>Bitte um Überweisung von der <b>Aktivenkasse</b> an die <b>Bierkasse</b>.</p>
+      <p style="margin-top:32px">Mit bundesbrüderlichen Grüßen,</p><p>c.f.v.!</p><p>${esc(unterschrift)}<br>Bierkassier</p>
+    </div>`;
+  document.getElementById("mail").onclick = async () => {
+    if (!a.rechnung_am) await sb.from("abrechnungen").update({ rechnung_am: heute() }).eq("id", id);
+  };
 }
 
 // ---------- Bierliste drucken ----------
@@ -450,6 +515,10 @@ async function verwaltungSeite() {
     <div class="card"><h2>Preise</h2><table><tr><th>Gültig ab</th><th class="num">Bier</th><th class="num">Andere</th></tr>
       ${preise.slice().reverse().map((p) => `<tr><td>${dat(p.gueltig_ab)}</td><td class="num">${eur(p.bier)}</td><td class="num">${eur(p.andere)}</td></tr>`).join("")}</table>
       <form id="pf" class="row" style="margin-top:8px"><input type="date" id="pd" required><label>Bier <input type="number" step="0.01" id="pb" required></label><label>Andere <input type="number" step="0.01" id="pa" required></label><button>Neuer Preis</button></form></div>
+    <div class="card"><h2>Einstellungen</h2>
+      <table>${[["rechnung_empfaenger", "Rechnungs-Empfänger (mit Komma getrennt)"], ["unterschrift", "Unterschrift auf Rechnungen"], ["kontoinhaber", "Kontoinhaber"], ["iban", "IBAN"], ["bic", "BIC"], ["bank", "Bank"]]
+        .map(([k, t]) => `<tr><td>${t}</td><td><input data-e="${k}" value="${esc(C[k])}" style="width:100%"></td></tr>`).join("")}</table>
+      <button id="es" style="margin-top:8px">Einstellungen speichern</button></div>
     <div class="card"><h2>Rollen</h2><p class="muted">Wer sich einmal angemeldet hat, erscheint hier. „kassier“ darf buchen, „admin“ zusätzlich Preise und Rollen ändern.</p>
       <table>${rs.map((r) => `<tr><td>${esc(r.email)}</td><td><select data-u="${r.user_id}">${["mitglied", "kassier", "admin"].map((x) => `<option ${x === r.rolle ? "selected" : ""}>${x}</option>`).join("")}</select></td></tr>`).join("")}</table></div>
     <div class="card"><h2>Mitglieder</h2>
@@ -461,6 +530,12 @@ async function verwaltungSeite() {
   document.getElementById("pf").onsubmit = async (e) => { e.preventDefault();
     await check(sb.from("preise").insert({ gueltig_ab: document.getElementById("pd").value, bier: Number(document.getElementById("pb").value), andere: Number(document.getElementById("pa").value) }));
     location.reload(); };
+  document.getElementById("es").onclick = async () => {
+    const rows = [...main.querySelectorAll("[data-e]")].map((i) => ({ schluessel: i.dataset.e, wert: i.value.trim() }));
+    await check(sb.from("einstellungen").upsert(rows));
+    rows.forEach((r) => (C[r.schluessel] = r.wert));
+    document.getElementById("es").textContent = "✓ gespeichert";
+  };
   main.querySelectorAll("[data-u]").forEach((s) => (s.onchange = async () => { await check(sb.from("rollen").update({ rolle: s.value }).eq("user_id", s.dataset.u)); }));
   document.getElementById("mf").onsubmit = async (e) => { e.preventDefault();
     await check(sb.from("mitglieder").insert({ name: document.getElementById("mn").value, biername: document.getElementById("mb").value || null, email: document.getElementById("me").value.toLowerCase() || null, gruppe: document.getElementById("mg").value }));

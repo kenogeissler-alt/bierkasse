@@ -187,3 +187,22 @@ language sql stable security definer set search_path = public as $$
   ) end
   from (select * from mitglieder where zugangscode = code and length(code) >= 32) m
 $$;
+
+-- Rechnungen für Veranstaltungen / Couleurbesuche
+alter table abrechnungen add column fass_anzahl int, add column fass_preis numeric(10,2), add column fass_text text, add column rechnung_nr int;
+create sequence if not exists rechnung_nr_seq start 1;
+create or replace function rechnungsnummer(aid bigint) returns int
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if not darf_buchen() then raise exception 'nicht erlaubt'; end if;
+  select rechnung_nr into n from abrechnungen where id = aid;
+  if n is null then
+    n := nextval('rechnung_nr_seq');
+    update abrechnungen set rechnung_nr = n where id = aid;
+  end if;
+  return n;
+end $$;
+revoke execute on function rechnungsnummer(bigint) from public, anon;
+grant execute on function rechnungsnummer(bigint) to authenticated;
+-- Einstellungen: rechnung_empfaenger (Komma-Liste), unterschrift
