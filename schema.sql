@@ -133,3 +133,57 @@ begin
 end $$;
 revoke execute on function neuer_zugangscode(bigint) from public, anon;
 grant execute on function neuer_zugangscode(bigint) to authenticated;
+
+-- Überweisungen melden (über Konto-Link) und durch Kassier bestätigen
+create table meldungen (
+  id bigint generated always as identity primary key,
+  mitglied_id bigint not null references mitglieder(id) on delete cascade,
+  datum date not null,
+  betrag numeric(10,2) not null check (betrag > 0 and betrag <= 2000),
+  text text,
+  status text not null default 'offen' check (status in ('offen','bestaetigt','abgelehnt')),
+  erstellt_am timestamptz not null default now(),
+  bearbeitet_von uuid
+);
+alter table meldungen enable row level security;
+create policy lesen on meldungen for select using (darf_buchen());
+create policy schreiben on meldungen for all using (darf_buchen()) with check (darf_buchen());
+create or replace function melde_ueberweisung(code text, datum date, betrag numeric, notiz text) returns void
+language plpgsql security definer set search_path = public as $$
+declare mid bigint;
+begin
+  select id into mid from mitglieder where zugangscode = code and length(code) >= 32;
+  if mid is null then raise exception 'Ungültiger Link'; end if;
+  if (select count(*) from meldungen where mitglied_id = mid and status = 'offen') >= 5 then
+    raise exception 'Es gibt schon 5 offene Meldungen. Bitte warte, bis der Bierkassier sie bestätigt.';
+  end if;
+  insert into meldungen (mitglied_id, datum, betrag, text) values (mid, datum, round(betrag, 2), left(notiz, 200));
+end $$;
+revoke execute on function melde_ueberweisung(text, date, numeric, text) from public;
+grant execute on function melde_ueberweisung(text, date, numeric, text) to anon, authenticated;
+create or replace function bestaetige_meldung(mid bigint) returns void
+language plpgsql security definer set search_path = public as $$
+declare m meldungen;
+begin
+  if not darf_buchen() then raise exception 'nicht erlaubt'; end if;
+  select * into m from meldungen where id = mid and status = 'offen' for update;
+  if m.id is null then raise exception 'Meldung nicht offen'; end if;
+  insert into buchungen (mitglied_id, datum, typ, betrag, text) values (m.mitglied_id, m.datum, 'einzahlung', m.betrag, coalesce('Überweisung ' || nullif(m.text, ''), 'Überweisung'));
+  update meldungen set status = 'bestaetigt', bearbeitet_von = auth.uid() where id = mid;
+end $$;
+revoke execute on function bestaetige_meldung(bigint) from public, anon;
+grant execute on function bestaetige_meldung(bigint) to authenticated;
+-- konto_per_code mit Meldungen (ersetzt die Version oben)
+create or replace function konto_per_code(code text) returns json
+language sql stable security definer set search_path = public as $$
+  select case when m.id is null then null else json_build_object(
+    'name', m.name, 'biername', m.biername, 'gruppe', m.gruppe,
+    'saldo', coalesce((select sum(betrag) from buchungen where mitglied_id = m.id), 0),
+    'buchungen', coalesce((select json_agg(json_build_object('datum', datum, 'typ', typ, 'bier', bier, 'andere', andere, 'betrag', betrag, 'text', text) order by datum, id)
+                  from buchungen where mitglied_id = m.id), '[]'::json),
+    'meldungen', coalesce((select json_agg(json_build_object('datum', datum, 'betrag', betrag, 'status', status) order by erstellt_am desc)
+                  from meldungen where mitglied_id = m.id and erstellt_am > now() - interval '60 days'), '[]'::json),
+    'bank', (select json_object_agg(schluessel, wert) from einstellungen)
+  ) end
+  from (select * from mitglieder where zugangscode = code and length(code) >= 32) m
+$$;

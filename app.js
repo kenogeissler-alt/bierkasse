@@ -57,12 +57,28 @@ async function linkKonto(code) {
       <div class="stat">Gruppe<b>${esc(k.gruppe)}</b></div>
     </div>
     ${Number(k.saldo) < 0 && bank.iban ? `<div class="card">Bitte überweise auf: <b>${esc(bank.kontoinhaber)}</b>, IBAN ${esc(bank.iban)}, BIC ${esc(bank.bic)} (${esc(bank.bank)}), Verwendungszweck „Bierkasse ${esc(k.name)}“.</div>` : ""}
+    <div class="card"><h2>Überweisung melden</h2>
+      <p class="muted">Du hast überwiesen? Trag es hier ein. Der Bierkassier bestätigt es, sobald das Geld auf dem Konto ist. Erst dann ändert sich dein Kontostand.</p>
+      <form id="mf" class="row"><input type="date" id="md" value="${heute()}" required>
+        <input type="number" id="mb" step="0.01" min="0.01" max="2000" placeholder="Betrag €" style="width:110px" required>
+        <input id="mn" placeholder="Notiz (optional)" maxlength="200" style="flex:1"><button>Melden</button></form>
+      <div id="mout"></div>
+      ${(k.meldungen || []).length ? `<table><tr><th>Überwiesen am</th><th class="num">Betrag</th><th>Status</th></tr>
+        ${k.meldungen.map((x) => `<tr><td>${dat(x.datum)}</td><td class="num">${eur(x.betrag)}</td><td>${{ offen: "⏳ wartet auf Bestätigung", bestaetigt: "✓ gebucht", abgelehnt: "✕ nicht gefunden, bitte beim Bierkassier melden" }[x.status]}</td></tr>`).join("")}</table>` : ""}
+    </div>
     <div class="card"><h2>Buchungen</h2><table>
       <tr><th>Datum</th><th>Art</th><th class="num">Bier</th><th class="num">Andere</th><th>Text</th><th class="num">Betrag</th><th class="num">Saldo</th></tr>
       ${zeilen.map((b) => `<tr><td>${dat(b.datum)}</td><td>${TYPEN[b.typ] || ""}</td><td class="num">${b.bier || ""}</td><td class="num">${b.andere || ""}</td><td>${esc(b.text)}</td>
         <td class="num ${cls(b.betrag)}">${eur(b.betrag)}</td><td class="num">${eur(b.lauf)}</td></tr>`).join("")}
     </table></div>
     <p class="muted">Dies ist dein persönlicher Link. Bitte nicht weitergeben. Tipp: Lesezeichen setzen oder zum Home-Bildschirm hinzufügen.</p>`;
+  document.getElementById("mf").onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector("button"); btn.disabled = true;
+    const { error } = await sb.rpc("melde_ueberweisung", { code, datum: document.getElementById("md").value, betrag: Number(document.getElementById("mb").value), notiz: document.getElementById("mn").value });
+    if (error) { document.getElementById("mout").innerHTML = msg(error.message, true); btn.disabled = false; return; }
+    linkKonto(code);
+  };
 }
 
 // ---------- Login ----------
@@ -241,13 +257,27 @@ async function stricheSeite() {
 // ---------- Einzahlungen (mehrere auf einmal, z. B. vom Kontoauszug) ----------
 async function einzahlungSeite() {
   const ms = await check(sb.from("mitglieder").select("id,name,biername").order("name"));
-  main.innerHTML = `<h1>Einzahlungen erfassen</h1>
+  const mel = await check(sb.from("meldungen").select("*").eq("status", "offen").order("datum"));
+  const nameVon = (id) => { const m = ms.find((x) => x.id === id); return m ? anzeigeName(m) : "?"; };
+  main.innerHTML = `<h1>Einzahlungen</h1>
+    <div class="card"><h2>Gemeldete Überweisungen (${mel.length})</h2>
+    ${mel.length ? `<p class="muted">Mit dem Kontoauszug abgleichen. „Bestätigen“ bucht die Einzahlung.</p><table>
+      <tr><th>Überwiesen am</th><th>Mitglied</th><th class="num">Betrag</th><th>Notiz</th><th></th></tr>
+      ${mel.map((x) => `<tr><td>${dat(x.datum)}</td><td>${esc(nameVon(x.mitglied_id))}</td><td class="num">${eur(x.betrag)}</td><td>${esc(x.text)}</td>
+        <td><button data-ok="${x.id}">Bestätigen</button> <button class="sec" data-nein="${x.id}">Nicht gefunden</button></td></tr>`).join("")}</table>`
+      : '<p class="muted">Keine offenen Meldungen.</p>'}</div>
+    <h2>Einzahlungen selbst erfassen</h2>
     <div class="card"><p class="muted">Eine Zeile pro Überweisung aus dem Kontoauszug.</p>
     <datalist id="ml">${ms.map((m) => `<option value="${esc(anzeigeName(m))}">`).join("")}</datalist>
     <table id="t"><tr><th>Datum</th><th>Mitglied</th><th class="num">Betrag</th><th>Text</th></tr></table>
     <div class="row" style="margin-top:12px"><button class="sec" id="plus">+ Zeile</button><button id="s">Alle buchen</button></div></div><div id="out"></div>`;
   const plus = () => document.getElementById("t").insertAdjacentHTML("beforeend",
     `<tr><td><input type="date" value="${heute()}"></td><td><input list="ml" style="width:100%"></td><td class="num"><input type="number" step="0.01" style="width:100px"></td><td><input value="Überweisung"></td></tr>`);
+  main.querySelectorAll("[data-ok]").forEach((b) => (b.onclick = async () => { b.disabled = true;
+    const { error } = await sb.rpc("bestaetige_meldung", { mid: Number(b.dataset.ok) }); if (error) { alert(error.message); b.disabled = false; return; } einzahlungSeite(); }));
+  main.querySelectorAll("[data-nein]").forEach((b) => (b.onclick = async () => {
+    if (!confirm("Als nicht gefunden markieren? Der Bundesbruder sieht das in seinem Konto.")) return;
+    await check(sb.from("meldungen").update({ status: "abgelehnt" }).eq("id", b.dataset.nein)); einzahlungSeite(); }));
   for (let i = 0; i < 5; i++) plus();
   document.getElementById("plus").onclick = plus;
   document.getElementById("s").onclick = async () => {
