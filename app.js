@@ -391,30 +391,52 @@ async function rechnungSeite(id) {
   const empf = (C.rechnung_empfaenger || "").split(",").map((x) => x.trim()).filter(Boolean);
   const anlass = `${a.name}${a.datum ? " am " + dat(a.datum) : ""}`;
   const fmt = (n) => n.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
-  // Mail: kurzer Text + formatierte Rechnung (inline-Styles, damit Mailprogramme sie anzeigen)
+  // Mail: nur Begrüßungstext, die Rechnung kommt als PDF-Anhang
   const gruss = `Sehr geehrte Kassiere,\nanbei die Abrechnung für die ${a.name} mit Bitte um Überweisung auf die Bierkasse.\n\nMit besten bundesbrüderlichen Grüßen cfv!\n${unterschrift}`;
-  const td = "border:1px solid #999;padding:3px 8px;", tdr = td + "text-align:right;";
-  const rechnungHtml = `<div style="font-family:Helvetica,Arial,sans-serif;font-size:14px;max-width:620px;margin:32px 0 0 40px">
-    <table style="width:100%;border-collapse:collapse"><tr><td style="font-size:20px;font-weight:bold">Rechnung Bierkasse</td><td style="text-align:right;font-weight:bold;font-size:16px">Nr. ${nr}<br>${datum}</td></tr></table>
-    <table style="margin-top:16px;border-collapse:collapse"><tr><td style="font-weight:bold;padding-right:24px;vertical-align:top">An:</td><td>Kassier (Philisterium)<br>Kassier (Aktivitas)</td></tr></table>
-    <p style="margin-top:16px"><b>Anlass:</b> ${esc(anlass)}</p>
-    <p style="margin-top:36px"><b>${esc(a.name)}</b></p>
-    <table style="width:100%;border-collapse:collapse">
-      <tr><th style="${td}text-align:left">Art</th><th style="${tdr}">Anzahl</th><th style="${tdr}">Preis</th><th style="${tdr}">Gesamt</th></tr>
-      ${zeilen.map((z) => `<tr><td style="${td}">${esc(z[0])}</td><td style="${tdr}">${z[1]}</td><td style="${tdr}">${fmt(z[2])}</td><td style="${tdr}">${fmt(z[1] * z[2])}</td></tr>`).join("")}
-      <tr><th style="${td}text-align:left">Summe</th><td style="${td}"></td><td style="${td}"></td><th style="${tdr}">${fmt(summe)}</th></tr></table>
-    <p style="margin-top:36px"><b>Anmerkung:</b> Preise pro Flasche (${fmt(Number(p.bier))} Bier / ${fmt(Number(p.andere))} alkoholfrei) bzw. pro Fass.</p>
-    <p>Bitte um Überweisung von der <b>Aktivenkasse</b> an die <b>Bierkasse</b>.</p>
-    <p style="margin-top:24px">Mit bundesbrüderlichen Grüßen,<br>c.f.v.!<br>${esc(unterschrift)}<br>Bierkassier</p></div>`;
-  const mailHtml = `<div style="font-family:Helvetica,Arial,sans-serif;font-size:14px">${esc(gruss).replace(/\n/g, "<br>")}</div><br><br>${rechnungHtml}`;
-  const mailText = `${gruss}\n\n---\nRechnung Bierkasse Nr. ${nr} vom ${datum}\nAnlass: ${anlass}\n${zeilen.map((z) => `${z[0]}: ${z[1]} × ${fmt(z[2])} = ${fmt(z[1] * z[2])}`).join("\n")}\nSumme: ${fmt(summe)}\nBitte um Überweisung von der Aktivenkasse an die Bierkasse.`;
+  const dateiname = `Rechnung_${nr}_${a.name}`.replace(/[^\wäöüÄÖÜß-]+/g, "_") + ".pdf";
+  const pdfBlob = async () => {
+    await ladeJsPdf();
+    const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
+    const L = 25, R = 185;
+    let y = 30;
+    doc.setFont("helvetica", "bold"); doc.setFontSize(18); doc.text("Rechnung Bierkasse", L, y);
+    doc.setFontSize(12); doc.text(`Nr. ${nr}`, R, y - 4, { align: "right" }); doc.text(datum, R, y + 2, { align: "right" });
+    y = 48; doc.setFontSize(11); doc.text("An:", L, y);
+    doc.setFont("helvetica", "normal"); doc.text(["Kassier (Philisterium)", "Kassier (Aktivitas)"], L + 15, y);
+    y = 68; doc.setFont("helvetica", "bold"); doc.text("Anlass:", L, y);
+    doc.setFont("helvetica", "normal"); const an = doc.splitTextToSize(anlass, R - L - 18); doc.text(an, L + 18, y);
+    y += 6 * an.length + 14;
+    doc.setFont("helvetica", "bold"); doc.text(doc.splitTextToSize(a.name, R - L)[0], L, y); y += 4;
+    const sp = [L, 105, 130, 157, R], h = 8;
+    const zeile = (cells, fett) => {
+      doc.setFont("helvetica", fett ? "bold" : "normal");
+      for (let i = 0; i < 4; i++) {
+        doc.rect(sp[i], y, sp[i + 1] - sp[i], h);
+        if (cells[i] === "") continue;
+        if (i === 0) doc.text(doc.splitTextToSize(String(cells[i]), sp[1] - sp[0] - 4)[0], sp[0] + 2, y + 5.5);
+        else doc.text(String(cells[i]), sp[i + 1] - 2, y + 5.5, { align: "right" });
+      }
+      y += h;
+    };
+    zeile(["Art", "Anzahl", "Preis", "Gesamt"], true);
+    zeilen.forEach((z) => zeile([z[0], z[1], fmt(z[2]), fmt(z[1] * z[2])]));
+    zeile(["Summe", "", "", fmt(summe)], true);
+    y += 18;
+    doc.setFont("helvetica", "bold"); doc.text("Anmerkung:", L, y);
+    doc.setFont("helvetica", "normal");
+    doc.text(doc.splitTextToSize(`Preise pro Flasche (${fmt(Number(p.bier))} Bier / ${fmt(Number(p.andere))} alkoholfrei) bzw. pro Fass.`, R - L - 25), L + 25, y);
+    y += 14; doc.text("Bitte um Überweisung von der Aktivenkasse an die Bierkasse.", L, y);
+    y += 16; doc.text(["Mit bundesbrüderlichen Grüßen,", "c.f.v.!", unterschrift, "Bierkassier"], L, y, { lineHeightFactor: 1.5 });
+    return doc.output("blob");
+  };
   const mailto = `mailto:${empf.map(encodeURIComponent).join(",")}?subject=${encodeURIComponent(a.name)}`;
   main.innerHTML = `
     <div class="row noprint"><a href="#abrechnungen/${a.art}">← zurück</a>
       <button onclick="window.print()">Drucken / PDF</button>
-      <button class="sec" id="mail">Per Mail senden</button>
+      <button class="sec" id="mail">PDF + Mail</button>
+      <button class="sec" id="teilen" style="display:none">PDF teilen…</button>
       <span class="muted">An: ${esc(empf.join(", ") || "keine Empfänger hinterlegt (Verwaltung)")}</span></div>
-    <div id="mailhinweis" class="msg noprint" style="display:none">Die Mail ist geöffnet und die Rechnung liegt in der Zwischenablage. Klick in der Mail in den Textbereich und drück <b>⌘V</b> (Windows: Strg+V), dann erscheinen Begrüßung und Rechnung formatiert.</div>
+    <div id="mailhinweis" class="msg noprint" style="display:none">Das PDF <b>${esc(dateiname)}</b> liegt jetzt in deinen Downloads und die Mail ist geöffnet. Zieh das PDF in die Mail (oder Büroklammer → Downloads) und schick sie ab.</div>
     ${a.rechnung_am ? `<p class="muted noprint">Rechnung bereits verschickt am ${dat(a.rechnung_am)}.</p>` : ""}
     <div class="print rechnung">
       <div class="rkopf"><h1>Rechnung Bierkasse</h1><div class="rnr">Nr. ${nr}<br>${datum}</div></div>
@@ -428,18 +450,36 @@ async function rechnungSeite(id) {
       <p>Bitte um Überweisung von der <b>Aktivenkasse</b> an die <b>Bierkasse</b>.</p>
       <p style="margin-top:32px">Mit bundesbrüderlichen Grüßen,</p><p>c.f.v.!</p><p>${esc(unterschrift)}<br>Bierkassier</p>
     </div>`;
+  const markiere = async () => { if (!a.rechnung_am) await sb.from("abrechnungen").update({ rechnung_am: heute() }).eq("id", id); };
   document.getElementById("mail").onclick = async () => {
-    let kopiert = false;
-    try {
-      await navigator.clipboard.write([new ClipboardItem({
-        "text/html": new Blob([mailHtml], { type: "text/html" }),
-        "text/plain": new Blob([mailText], { type: "text/plain" }) })]);
-      kopiert = true;
-    } catch (e) { /* Zwischenablage nicht erlaubt: Text direkt in die Mail */ }
-    if (kopiert) document.getElementById("mailhinweis").style.display = "";
-    location.href = kopiert ? mailto : mailto + "&body=" + encodeURIComponent(mailText);
-    if (!a.rechnung_am) await sb.from("abrechnungen").update({ rechnung_am: heute() }).eq("id", id);
+    const url = URL.createObjectURL(await pdfBlob());
+    const dl = document.createElement("a");
+    dl.href = url; dl.download = dateiname; document.body.appendChild(dl); dl.click(); dl.remove();
+    document.getElementById("mailhinweis").style.display = "";
+    setTimeout(() => { location.href = mailto + "&body=" + encodeURIComponent(gruss); }, 800);
+    await markiere();
   };
+  // iPhone/iPad/Mac-Safari: PDF direkt über das Teilen-Menü an Mail geben
+  const testDatei = new File([""], "x.pdf", { type: "application/pdf" });
+  if (navigator.canShare && navigator.canShare({ files: [testDatei] })) {
+    const t = document.getElementById("teilen");
+    t.style.display = "";
+    t.onclick = async () => {
+      const datei = new File([await pdfBlob()], dateiname, { type: "application/pdf" });
+      try { await navigator.clipboard.writeText(empf.join(", ")); } catch (e) {}
+      try { await navigator.share({ files: [datei], title: a.name, text: gruss }); await markiere(); } catch (e) {}
+    };
+  }
+}
+
+let jsPdfLaden;
+function ladeJsPdf() {
+  if (window.jspdf) return Promise.resolve();
+  return (jsPdfLaden ??= new Promise((ok, fehler) => {
+    const sc = document.createElement("script");
+    sc.src = "lib/jspdf.umd.min.js"; sc.onload = ok; sc.onerror = () => fehler(new Error("PDF-Bibliothek konnte nicht geladen werden"));
+    document.head.appendChild(sc);
+  }));
 }
 
 // ---------- Bierliste drucken ----------
