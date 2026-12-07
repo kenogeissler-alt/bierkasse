@@ -107,3 +107,29 @@ create policy schreiben on einstellungen for all using (meine_rolle() = 'admin')
 revoke execute on function neuer_login() from anon, authenticated, public;
 revoke execute on function meine_rolle(), mein_mitglied(), darf_buchen() from anon, public;
 grant execute on function meine_rolle(), mein_mitglied(), darf_buchen() to authenticated;
+
+-- Persönliche Konto-Links (Ansicht ohne Anmeldung)
+alter table mitglieder add column zugangscode text unique not null default replace(gen_random_uuid()::text, '-', '');
+create or replace function konto_per_code(code text) returns json
+language sql stable security definer set search_path = public as $$
+  select case when m.id is null then null else json_build_object(
+    'name', m.name, 'biername', m.biername, 'gruppe', m.gruppe,
+    'saldo', coalesce((select sum(betrag) from buchungen where mitglied_id = m.id), 0),
+    'buchungen', coalesce((select json_agg(json_build_object('datum', datum, 'typ', typ, 'bier', bier, 'andere', andere, 'betrag', betrag, 'text', text) order by datum, id)
+                  from buchungen where mitglied_id = m.id), '[]'::json),
+    'bank', (select json_object_agg(schluessel, wert) from einstellungen)
+  ) end
+  from (select * from mitglieder where zugangscode = code and length(code) >= 32) m
+$$;
+revoke execute on function konto_per_code(text) from public;
+grant execute on function konto_per_code(text) to anon, authenticated;
+create or replace function neuer_zugangscode(mid bigint) returns text
+language plpgsql security definer set search_path = public as $$
+declare c text := replace(gen_random_uuid()::text, '-', '');
+begin
+  if not darf_buchen() then raise exception 'nicht erlaubt'; end if;
+  update mitglieder set zugangscode = c where id = mid;
+  return c;
+end $$;
+revoke execute on function neuer_zugangscode(bigint) from public, anon;
+grant execute on function neuer_zugangscode(bigint) to authenticated;

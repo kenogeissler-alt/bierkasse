@@ -42,8 +42,33 @@ async function check(p) {
   return data;
 }
 
+// ---------- Konto per persönlichem Link (ohne Anmeldung) ----------
+async function linkKonto(code) {
+  document.getElementById("nav").innerHTML = "";
+  const { data: k, error } = await sb.rpc("konto_per_code", { code });
+  if (error || !k) { main.innerHTML = msg("Dieser Konto-Link ist ungültig oder wurde erneuert. Bitte beim Bierkassier nachfragen.", true); return; }
+  let lauf = 0;
+  const zeilen = k.buchungen.map((b) => { lauf = r2(lauf + Number(b.betrag)); return { ...b, lauf }; }).reverse();
+  const bank = k.bank || {};
+  main.innerHTML = `
+    <h1>${esc(anzeigeName(k))}</h1>
+    <div class="stats">
+      <div class="stat">Kontostand<b class="${cls(k.saldo)}">${eur(k.saldo)}</b></div>
+      <div class="stat">Gruppe<b>${esc(k.gruppe)}</b></div>
+    </div>
+    ${Number(k.saldo) < 0 && bank.iban ? `<div class="card">Bitte überweise auf: <b>${esc(bank.kontoinhaber)}</b>, IBAN ${esc(bank.iban)}, BIC ${esc(bank.bic)} (${esc(bank.bank)}), Verwendungszweck „Bierkasse ${esc(k.name)}“.</div>` : ""}
+    <div class="card"><h2>Buchungen</h2><table>
+      <tr><th>Datum</th><th>Art</th><th class="num">Bier</th><th class="num">Andere</th><th>Text</th><th class="num">Betrag</th><th class="num">Saldo</th></tr>
+      ${zeilen.map((b) => `<tr><td>${dat(b.datum)}</td><td>${TYPEN[b.typ] || ""}</td><td class="num">${b.bier || ""}</td><td class="num">${b.andere || ""}</td><td>${esc(b.text)}</td>
+        <td class="num ${cls(b.betrag)}">${eur(b.betrag)}</td><td class="num">${eur(b.lauf)}</td></tr>`).join("")}
+    </table></div>
+    <p class="muted">Dies ist dein persönlicher Link. Bitte nicht weitergeben. Tipp: Lesezeichen setzen oder zum Home-Bildschirm hinzufügen.</p>`;
+}
+
 // ---------- Login ----------
 async function start() {
+  const code = new URLSearchParams(location.search).get("k");
+  if (code) return linkKonto(code);
   const { data: { session } } = await sb.auth.getSession();
   // Nur neu laden, wenn sich der Anmeldestatus wirklich ändert (sonst Endlosschleife)
   sb.auth.onAuthStateChange((ev, s) => {
@@ -65,7 +90,7 @@ async function start() {
 function loginSeite() {
   main.innerHTML = `<div class="card" style="max-width:420px;margin:40px auto">
     <h1>Anmelden</h1>
-    <p class="muted">Gib die E-Mail-Adresse ein, die beim Bierkassier hinterlegt ist. Du bekommst einen Anmeldelink.</p>
+    <p class="muted">Bundesbrüder: Öffnet einfach euren persönlichen Konto-Link vom Bierkassier. Die Anmeldung hier ist nur für Kassiere.</p>
     <form id="f" class="row"><input type="email" id="mail" required placeholder="name@beispiel.de" style="flex:1"><button>Link senden</button></form>
     <div id="out"></div></div>`;
   document.getElementById("f").onsubmit = async (e) => {
@@ -84,6 +109,7 @@ const SEITEN = {
   abrechnungen: ["Couleur & Events", darfBuchen, abrechnungSeite],
   druck: ["Bierliste drucken", darfBuchen, druckSeite],
   zinsen: ["Mahnung & Zinsen", darfBuchen, zinsSeite],
+  links: ["Konto-Links", darfBuchen, linkSeite],
   verwaltung: ["Verwaltung", () => rolle === "admin", verwaltungSeite],
 };
 
@@ -348,6 +374,43 @@ async function zinsSeite() {
     await check(sb.from("buchungen").insert(rows));
     zinsSeite();
   };
+}
+
+// ---------- Konto-Links verteilen ----------
+const linkUrl = (code) => location.origin + location.pathname + "?k=" + code;
+function qrSvg(text) {
+  const q = window.qrcode(0, "M"); q.addData(text); q.make();
+  return q.createSvgTag({ cellSize: 3, margin: 2, scalable: true });
+}
+async function linkSeite() {
+  const ms = await check(sb.from("mitglieder").select("id,name,biername,gruppe,email,zugangscode").eq("aktiv", true).order("name"));
+  main.innerHTML = `<h1 class="noprint">Konto-Links</h1>
+    <div class="card noprint"><p>Jeder Bundesbruder sieht über seinen Link nur sein eigenes Konto, ohne Anmeldung. Wer den Link hat, sieht das Konto. Deshalb nur an die Person selbst geben. Bei Verlust auf „Neuer Link“ klicken, dann ist der alte ungültig.</p>
+    <div class="row"><select id="g"><option value="">Alle Gruppen</option>${GRUPPEN.map((g) => `<option>${g}</option>`).join("")}</select>
+    <button class="sec" onclick="window.print()">QR-Karten drucken</button></div></div>
+    <div id="liste"></div>`;
+  const zeichne = () => {
+    const g = document.getElementById("g").value;
+    const l = ms.filter((m) => !g || m.gruppe === g);
+    document.getElementById("liste").innerHTML = `<div class="qrgrid">` + l.map((m) => `
+      <div class="qrcard" data-id="${m.id}">
+        <div class="qr">${window.qrcode ? qrSvg(linkUrl(m.zugangscode)) : ""}</div>
+        <div><b>${esc(anzeigeName(m))}</b><div class="muted">Dein Bierkonto: QR-Code scannen</div>
+        <div class="row noprint" style="margin-top:6px">
+          <button class="sec" data-copy="${esc(linkUrl(m.zugangscode))}">Link kopieren</button>
+          ${m.email ? `<a class="sec" href="mailto:${encodeURIComponent(m.email)}?subject=${encodeURIComponent("Dein Bierkonto")}&body=${encodeURIComponent("Servus " + (m.biername || m.name) + ",\n\nhier ist dein persönlicher Link zu deinem Bierkonto:\n" + linkUrl(m.zugangscode) + "\n\nBitte nicht weitergeben.\n\nMit bundesbrüderlichen Grüßen")}">Per Mail</a>` : ""}
+          <button class="sec" data-neu="${m.id}">Neuer Link</button></div></div>
+      </div>`).join("") + `</div>`;
+    main.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = async () => { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "✓ kopiert"; }));
+    main.querySelectorAll("[data-neu]").forEach((b) => (b.onclick = async () => {
+      if (!confirm("Neuen Link erzeugen? Der alte Link funktioniert dann nicht mehr.")) return;
+      const { data, error } = await sb.rpc("neuer_zugangscode", { mid: Number(b.dataset.neu) });
+      if (error) { alert(error.message); return; }
+      ms.find((m) => m.id === Number(b.dataset.neu)).zugangscode = data; zeichne();
+    }));
+  };
+  document.getElementById("g").oninput = zeichne;
+  zeichne();
 }
 
 // ---------- Verwaltung (nur Bierkassier) ----------

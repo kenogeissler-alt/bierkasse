@@ -31,7 +31,14 @@ a{color:#7a1f1f}
 .print{background:#fff;padding:24px}
 .print h1{margin-top:0}
 .print td.box{border-left:1px solid #999;height:34px}
+.qrgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.qrcard{display:flex;gap:12px;align-items:center;background:#fff;border-radius:10px;padding:12px;border:1px solid #e6e4df}
+.qrcard .qr{width:110px;height:110px;flex:none}
+.qrcard .qr svg{width:100%;height:100%}
+a.sec{display:inline-block;padding:6px 8px;border:1px solid #7a1f1f;border-radius:6px;text-decoration:none;font-size:15px}
 @media print{
+  .qrgrid{grid-template-columns:repeat(3,1fr)}
+  .qrcard{break-inside:avoid;border:1px dashed #999}
   .noprint{display:none!important}
   body{background:#fff;font-size:12px}
   main{padding:0;max-width:none}
