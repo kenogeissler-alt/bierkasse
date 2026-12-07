@@ -1,6 +1,9 @@
+@font-face{font-family:"UnifrakturMaguntia";src:url("fonts/unifrakturmaguntia-latin-400-normal.woff2") format("woff2");font-display:swap}
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1d1d1f;background:#f6f5f2}
 header{display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:#7a1f1f;color:#fff}
+header,header *{font-family:"UnifrakturMaguntia",serif;font-size:19px;font-weight:normal}
+header .marke{font-size:24px}
 .marke{display:flex;align-items:center;gap:8px}
 .logo-klein{width:38px;height:38px;border-radius:50%;background:#fff}
 .logo-gross{display:block;width:220px;max-width:70%;margin:0 auto 12px;border-radius:50%}
