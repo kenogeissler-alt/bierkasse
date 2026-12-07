@@ -104,3 +104,6 @@ create policy lesen on einstellungen for select using (auth.uid() is not null);
 create policy schreiben on einstellungen for all using (meine_rolle() = 'admin') with check (meine_rolle() = 'admin');
 -- Nach dem Anlegen im SQL-Editor mit echten Werten füllen:
 -- insert into einstellungen values ('kontoinhaber','...'),('iban','...'),('bic','...'),('bank','...');
+revoke execute on function neuer_login() from anon, authenticated, public;
+revoke execute on function meine_rolle(), mein_mitglied(), darf_buchen() from anon, public;
+grant execute on function meine_rolle(), mein_mitglied(), darf_buchen() to authenticated;
