@@ -305,31 +305,65 @@ async function abrechnungSeite(art = "couleur") {
     <div class="row"><a href="#abrechnungen/couleur">Couleurbesuche</a> · <a href="#abrechnungen/event">Kneipen & Events</a></div>
     <div class="stats"><div class="stat">Offen (nicht überwiesen)<b class="neg">${eur(liste.reduce((s, a) => s + Math.min(0, offen(a)), 0))}</b></div>
       <div class="stat">Ohne Rechnung<b>${liste.filter((a) => !a.rechnung_am).length}</b></div></div>
-    <div class="card"><h2>Neu</h2><form id="f" class="row">
+    <div class="card"><h2 id="fh">Neu</h2><form id="f" class="row">
       <input type="date" id="d" value="${heute()}" required>
       <input id="n" placeholder="${art === "couleur" ? "Verbindung / Chargenfahrt" : "Veranstaltung"}" required style="flex:1">
       <label>Bier <input type="number" id="b" min="0" value="0"></label><label>Andere <input type="number" id="a" min="0" value="0"></label>
       ${art === "event" ? `<label>Fässer <input type="number" id="fz" min="0" value="0"></label><label>à € <input type="number" step="0.01" id="fp" value="68" style="width:80px"></label><input id="ft" placeholder="Fass-Bezeichnung, z. B. 30L Fass Tegernseer" style="width:260px">` : ""}
-      <button>Anlegen</button></form>
+      <label>Sonstiges € <input type="number" step="0.01" id="so" value="0" style="width:90px"></label>
+      <button id="fb">Anlegen</button><button type="button" class="sec" id="fc" style="display:none">Abbrechen</button></form>
       <p class="muted">Betrag = Bier × ${eur(p.bier)} + Andere × ${eur(p.andere)}${art === "event" ? " + Fässer" : ""}. ${art === "couleur" ? "Rechnung geht an den Aktiven-Kassier." : ""}</p></div>
     <table><tr><th>Datum</th><th>Name</th><th class="num">Bier</th><th class="num">Andere</th><th class="num">Betrag</th><th>Rechnung am</th><th>Überwiesen</th><th>Anmerkung</th><th></th></tr>
     ${liste.map((a) => `<tr data-id="${a.id}"><td>${dat(a.datum)}</td><td>${esc(a.name)}</td><td class="num">${a.bier}</td><td class="num">${a.andere}</td>
       <td class="num ${cls(offen(a))}">${eur(a.betrag)}</td>
       <td><input type="date" data-k="rechnung_am" value="${a.rechnung_am || ""}"></td>
       <td><input type="number" step="0.01" data-k="ueberwiesen" value="${a.ueberwiesen ?? ""}" style="width:90px"> <input type="date" data-k="ueberwiesen_am" value="${a.ueberwiesen_am || ""}"></td>
-      <td><input data-k="anmerkung" value="${esc(a.anmerkung)}"></td><td><button class="sec" data-save>Speichern</button> <a class="sec" href="#rechnung/${a.id}">Rechnung${a.rechnung_nr ? " Nr. " + a.rechnung_nr : ""}</a></td></tr>`).join("")}</table>`;
+      <td><input data-k="anmerkung" value="${esc(a.anmerkung)}"></td><td style="white-space:nowrap"><button class="sec" data-save>Speichern</button> <button class="sec" data-edit="${a.id}">Bearbeiten</button> <button class="sec" data-del="${a.id}" title="Löschen">✕</button> <a class="sec" href="#rechnung/${a.id}">Rechnung${a.rechnung_nr ? " Nr. " + a.rechnung_nr : ""}</a></td></tr>`).join("")}</table>`;
+  let editId = null;
+  const fass = art === "event";
+  const setForm = (a) => {
+    editId = a ? a.id : null;
+    const pr = preisAm(a?.datum || heute());
+    document.getElementById("fh").textContent = a ? `Bearbeiten: ${a.name}` : "Neu";
+    document.getElementById("fb").textContent = a ? "Änderungen speichern" : "Anlegen";
+    document.getElementById("fc").style.display = a ? "" : "none";
+    document.getElementById("d").value = a?.datum || heute();
+    document.getElementById("n").value = a?.name || "";
+    document.getElementById("b").value = a?.bier || 0;
+    document.getElementById("a").value = a?.andere || 0;
+    let fz = 0, fp = 68, ft = "";
+    if (fass && a) {
+      if (a.fass_anzahl) { fz = a.fass_anzahl; fp = Number(a.fass_preis); ft = a.fass_text || ""; }
+      else if (Number(a.faesser)) { fz = 1; fp = Number(a.faesser); ft = "Fässer"; }
+    }
+    if (fass) { document.getElementById("fz").value = fz; document.getElementById("fp").value = fp; document.getElementById("ft").value = ft; }
+    const extra = a ? r2(-Number(a.betrag) - ((a.bier || 0) * pr.bier + (a.andere || 0) * pr.andere + fz * fp)) : 0;
+    document.getElementById("so").value = Math.abs(extra) < 0.005 ? 0 : extra;
+    if (a) document.getElementById("f").scrollIntoView({ behavior: "smooth" });
+  };
+  document.getElementById("fc").onclick = () => setForm(null);
   document.getElementById("f").onsubmit = async (e) => {
     e.preventDefault();
     const datum = document.getElementById("d").value, pr = preisAm(datum);
     const bier = Number(document.getElementById("b").value) || 0, andere = Number(document.getElementById("a").value) || 0;
-    const fz = art === "event" ? Number(document.getElementById("fz").value) || 0 : 0;
-    const fp = art === "event" ? Number(document.getElementById("fp").value) || 0 : 0;
+    const fz = fass ? Number(document.getElementById("fz").value) || 0 : 0;
+    const fp = fass ? Number(document.getElementById("fp").value) || 0 : 0;
+    const so = Number(document.getElementById("so").value) || 0;
     const faesser = fz ? r2(fz * fp) : null;
-    await check(sb.from("abrechnungen").insert({ art, datum, name: document.getElementById("n").value, bier, andere, faesser,
+    const row = { art, datum, name: document.getElementById("n").value, bier, andere, faesser,
       fass_anzahl: fz || null, fass_preis: fz ? fp : null, fass_text: fz ? (document.getElementById("ft").value || "Fass") : null,
-      betrag: -r2(bier * pr.bier + andere * pr.andere + (faesser || 0)) }));
+      betrag: -r2(bier * pr.bier + andere * pr.andere + (faesser || 0) + so) };
+    if (editId) await check(sb.from("abrechnungen").update(row).eq("id", editId));
+    else await check(sb.from("abrechnungen").insert(row));
     abrechnungSeite(art);
   };
+  main.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => setForm(liste.find((a) => a.id === Number(b.dataset.edit)))));
+  main.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
+    const a = liste.find((x) => x.id === Number(b.dataset.del));
+    if (!confirm(`„${a.name}“ vom ${dat(a.datum)} wirklich löschen?`)) return;
+    await check(sb.from("abrechnungen").delete().eq("id", a.id));
+    abrechnungSeite(art);
+  }));
   main.querySelectorAll("[data-save]").forEach((b) => b.onclick = async () => {
     const tr = b.closest("tr"), upd = {};
     tr.querySelectorAll("[data-k]").forEach((i) => (upd[i.dataset.k] = i.value === "" ? null : i.value));
@@ -349,7 +383,8 @@ async function rechnungSeite(id) {
   if (a.andere) zeilen.push(["Alkoholfrei / andere", a.andere, Number(p.andere)]);
   if (a.fass_anzahl) zeilen.push([a.fass_text || "Fass", a.fass_anzahl, Number(a.fass_preis)]);
   else if (Number(a.faesser)) zeilen.push(["Fässer", 1, Number(a.faesser)]);
-  if (!zeilen.length) zeilen.push([a.name, 1, -Number(a.betrag)]);
+  const rest = r2(-Number(a.betrag) - zeilen.reduce((x, z) => x + z[1] * z[2], 0));
+  if (Math.abs(rest) >= 0.005) zeilen.push([zeilen.length ? "Sonstiges" : a.name, 1, rest]);
   const summe = r2(zeilen.reduce((x, z) => x + z[1] * z[2], 0));
   const datum = dat(heute());
   const unterschrift = C.unterschrift || "";
