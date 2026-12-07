@@ -380,7 +380,7 @@ async function rechnungSeite(id) {
   const p = preisAm(a.datum);
   const zeilen = [];
   if (a.bier) zeilen.push(["Bier", a.bier, Number(p.bier)]);
-  if (a.andere) zeilen.push(["Alkoholfrei / andere", a.andere, Number(p.andere)]);
+  if (a.andere) zeilen.push(["Alkoholfrei", a.andere, Number(p.andere)]);
   if (a.fass_anzahl) zeilen.push([a.fass_text || "Fass", a.fass_anzahl, Number(a.fass_preis)]);
   else if (Number(a.faesser)) zeilen.push(["Fässer", 1, Number(a.faesser)]);
   const rest = r2(-Number(a.betrag) - zeilen.reduce((x, z) => x + z[1] * z[2], 0));
@@ -390,31 +390,31 @@ async function rechnungSeite(id) {
   const unterschrift = C.unterschrift || "";
   const empf = (C.rechnung_empfaenger || "").split(",").map((x) => x.trim()).filter(Boolean);
   const anlass = `${a.name}${a.datum ? " am " + dat(a.datum) : ""}`;
-  // Text für die Mail
-  const pad = (t, n) => String(t).padEnd(n), lpad = (t, n) => String(t).padStart(n);
   const fmt = (n) => n.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
-  const text = `Rechnung Bierkasse Nr. ${nr} vom ${datum}
-
-An: Kassier (Philisterium), Kassier (Aktivitas)
-
-Anlass: ${anlass}
-
-${pad("Art", 28)}${lpad("Anzahl", 8)}${lpad("Preis", 12)}${lpad("Gesamt", 12)}
-${zeilen.map((z) => pad(z[0], 28) + lpad(z[1], 8) + lpad(fmt(z[2]), 12) + lpad(fmt(z[1] * z[2]), 12)).join("\n")}
-${pad("Summe", 48)}${lpad(fmt(summe), 12)}
-
-Anmerkung: Preise pro Flasche (${fmt(Number(p.bier))} Bier / ${fmt(Number(p.andere))} alkoholfrei) bzw. pro Fass.
-Bitte um Überweisung von der Aktivenkasse an die Bierkasse.
-
-Mit bundesbrüderlichen Grüßen,
-c.f.v.!
-${unterschrift}
-Bierkassier`;
+  // Mail: kurzer Text + formatierte Rechnung (inline-Styles, damit Mailprogramme sie anzeigen)
+  const gruss = `Sehr geehrte Kassiere,\nanbei die Abrechnung für die ${a.name} mit Bitte um Überweisung auf die Bierkasse.\n\nMit besten bundesbrüderlichen Grüßen cfv!\n${unterschrift}`;
+  const td = "border:1px solid #999;padding:3px 8px;", tdr = td + "text-align:right;";
+  const rechnungHtml = `<div style="font-family:Helvetica,Arial,sans-serif;font-size:14px;max-width:620px;margin:32px 0 0 40px">
+    <table style="width:100%;border-collapse:collapse"><tr><td style="font-size:20px;font-weight:bold">Rechnung Bierkasse</td><td style="text-align:right;font-weight:bold;font-size:16px">Nr. ${nr}<br>${datum}</td></tr></table>
+    <table style="margin-top:16px;border-collapse:collapse"><tr><td style="font-weight:bold;padding-right:24px;vertical-align:top">An:</td><td>Kassier (Philisterium)<br>Kassier (Aktivitas)</td></tr></table>
+    <p style="margin-top:16px"><b>Anlass:</b> ${esc(anlass)}</p>
+    <p style="margin-top:36px"><b>${esc(a.name)}</b></p>
+    <table style="width:100%;border-collapse:collapse">
+      <tr><th style="${td}text-align:left">Art</th><th style="${tdr}">Anzahl</th><th style="${tdr}">Preis</th><th style="${tdr}">Gesamt</th></tr>
+      ${zeilen.map((z) => `<tr><td style="${td}">${esc(z[0])}</td><td style="${tdr}">${z[1]}</td><td style="${tdr}">${fmt(z[2])}</td><td style="${tdr}">${fmt(z[1] * z[2])}</td></tr>`).join("")}
+      <tr><th style="${td}text-align:left">Summe</th><td style="${td}"></td><td style="${td}"></td><th style="${tdr}">${fmt(summe)}</th></tr></table>
+    <p style="margin-top:36px"><b>Anmerkung:</b> Preise pro Flasche (${fmt(Number(p.bier))} Bier / ${fmt(Number(p.andere))} alkoholfrei) bzw. pro Fass.</p>
+    <p>Bitte um Überweisung von der <b>Aktivenkasse</b> an die <b>Bierkasse</b>.</p>
+    <p style="margin-top:24px">Mit bundesbrüderlichen Grüßen,<br>c.f.v.!<br>${esc(unterschrift)}<br>Bierkassier</p></div>`;
+  const mailHtml = `<div style="font-family:Helvetica,Arial,sans-serif;font-size:14px">${esc(gruss).replace(/\n/g, "<br>")}</div><br><br>${rechnungHtml}`;
+  const mailText = `${gruss}\n\n---\nRechnung Bierkasse Nr. ${nr} vom ${datum}\nAnlass: ${anlass}\n${zeilen.map((z) => `${z[0]}: ${z[1]} × ${fmt(z[2])} = ${fmt(z[1] * z[2])}`).join("\n")}\nSumme: ${fmt(summe)}\nBitte um Überweisung von der Aktivenkasse an die Bierkasse.`;
+  const mailto = `mailto:${empf.map(encodeURIComponent).join(",")}?subject=${encodeURIComponent(a.name)}`;
   main.innerHTML = `
     <div class="row noprint"><a href="#abrechnungen/${a.art}">← zurück</a>
       <button onclick="window.print()">Drucken / PDF</button>
-      <a class="sec" id="mail" href="mailto:${empf.map(encodeURIComponent).join(",")}?subject=${encodeURIComponent(`Rechnung Bierkasse Nr. ${nr} – ${a.name}`)}&body=${encodeURIComponent(text)}">Per Mail senden</a>
+      <button class="sec" id="mail">Per Mail senden</button>
       <span class="muted">An: ${esc(empf.join(", ") || "keine Empfänger hinterlegt (Verwaltung)")}</span></div>
+    <div id="mailhinweis" class="msg noprint" style="display:none">Die Mail ist geöffnet und die Rechnung liegt in der Zwischenablage. Klick in der Mail in den Textbereich und drück <b>⌘V</b> (Windows: Strg+V), dann erscheinen Begrüßung und Rechnung formatiert.</div>
     ${a.rechnung_am ? `<p class="muted noprint">Rechnung bereits verschickt am ${dat(a.rechnung_am)}.</p>` : ""}
     <div class="print rechnung">
       <div class="rkopf"><h1>Rechnung Bierkasse</h1><div class="rnr">Nr. ${nr}<br>${datum}</div></div>
@@ -429,6 +429,15 @@ Bierkassier`;
       <p style="margin-top:32px">Mit bundesbrüderlichen Grüßen,</p><p>c.f.v.!</p><p>${esc(unterschrift)}<br>Bierkassier</p>
     </div>`;
   document.getElementById("mail").onclick = async () => {
+    let kopiert = false;
+    try {
+      await navigator.clipboard.write([new ClipboardItem({
+        "text/html": new Blob([mailHtml], { type: "text/html" }),
+        "text/plain": new Blob([mailText], { type: "text/plain" }) })]);
+      kopiert = true;
+    } catch (e) { /* Zwischenablage nicht erlaubt: Text direkt in die Mail */ }
+    if (kopiert) document.getElementById("mailhinweis").style.display = "";
+    location.href = kopiert ? mailto : mailto + "&body=" + encodeURIComponent(mailText);
     if (!a.rechnung_am) await sb.from("abrechnungen").update({ rechnung_am: heute() }).eq("id", id);
   };
 }
