@@ -105,6 +105,7 @@ async function start() {
 
 function loginSeite() {
   main.innerHTML = `<div class="card" style="max-width:420px;margin:40px auto">
+    <img src="img/logo.jpg" alt="Rhaetia Bierkasse" class="logo-gross">
     <h1>Anmelden</h1>
     <p class="muted">Bundesbrüder: Öffnet einfach euren persönlichen Konto-Link vom Bierkassier. Die Anmeldung hier ist nur für Kassiere.</p>
     <form id="f" class="row"><input type="email" id="mail" required placeholder="name@beispiel.de" style="flex:1"><button>Link senden</button></form>
