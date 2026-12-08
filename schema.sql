@@ -206,3 +206,24 @@ end $$;
 revoke execute on function rechnungsnummer(bigint) from public, anon;
 grant execute on function rechnungsnummer(bigint) to authenticated;
 -- Einstellungen: rechnung_empfaenger (Komma-Liste), unterschrift
+
+-- Automatische Monatszinsen: am 25. jedes Monats um 05:00 UTC auf alle negativen Salden aktiver Mitglieder
+create extension if not exists pg_cron;
+insert into einstellungen (schluessel, wert) values ('zins_prozent', '20') on conflict (schluessel) do nothing;
+create or replace function public.buche_monatszinsen() returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+  pct numeric := coalesce((select wert::numeric from einstellungen where schluessel = 'zins_prozent'), 20);
+  n integer;
+begin
+  insert into buchungen (mitglied_id, datum, typ, betrag, text)
+  select s.id, current_date, 'zinsen', round(s.saldo * pct / 100, 2), 'ZINSEN ' || pct || ' % (automatisch)'
+  from salden s
+  where s.aktiv and s.saldo < 0 and round(s.saldo * pct / 100, 2) < 0
+    and not exists (select 1 from buchungen b where b.mitglied_id = s.id and b.typ = 'zinsen'
+                    and b.text like '%(automatisch)' and date_trunc('month', b.datum) = date_trunc('month', current_date));
+  get diagnostics n = row_count;
+  return n;
+end $$;
+revoke execute on function public.buche_monatszinsen() from public, anon, authenticated;
+select cron.schedule('monatszinsen', '0 5 25 * *', 'select public.buche_monatszinsen()');
