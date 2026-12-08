@@ -227,3 +227,6 @@ begin
 end $$;
 revoke execute on function public.buche_monatszinsen() from public, anon, authenticated;
 select cron.schedule('monatszinsen', '0 5 25 * *', 'select public.buche_monatszinsen()');
+
+-- Konto-Link-Aufrufe zählen (konto_per_code wurde dafür auf plpgsql/volatile umgestellt, siehe Supabase-Migration konto_link_aufrufe)
+alter table mitglieder add column if not exists link_zuerst timestamptz, add column if not exists link_zuletzt timestamptz, add column if not exists link_aufrufe integer not null default 0;

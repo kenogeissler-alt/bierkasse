@@ -563,12 +563,19 @@ function qrSvg(text) {
   return q.createSvgTag({ cellSize: 3, margin: 2, scalable: true });
 }
 async function linkSeite() {
-  const ms = await check(sb.from("mitglieder").select("id,name,biername,gruppe,email,zugangscode").eq("aktiv", true).order("name"));
+  const ms = await check(sb.from("mitglieder").select("id,name,biername,gruppe,email,zugangscode,link_zuerst,link_zuletzt,link_aufrufe").eq("aktiv", true).order("name"));
   main.innerHTML = `<h1 class="noprint">Konto-Links</h1>
     <div class="card noprint"><p>Jeder Bundesbruder sieht über seinen Link nur sein eigenes Konto, ohne Anmeldung. Wer den Link hat, sieht das Konto. Deshalb nur an die Person selbst geben. Bei Verlust auf „Neuer Link“ klicken, dann ist der alte ungültig.</p>
     <div class="row"><select id="g"><option value="">Alle Gruppen</option>${GRUPPEN.map((g) => `<option>${g}</option>`).join("")}</select>
     <button class="sec" onclick="window.print()">QR-Karten drucken</button></div></div>
-    <div id="liste"></div>`;
+    <div id="liste"></div>
+    <div class="card noprint"><h2>Wer hat seinen Link geöffnet?</h2><p class="muted">Gezählt ab 8.12.2026. Frühere Aufrufe sind nicht erfasst.</p><div id="aufrufe"></div></div>`;
+  const zeit = (t) => new Date(t).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
+  const offen = ms.filter((m) => m.link_zuletzt).sort((a, b) => b.link_zuletzt.localeCompare(a.link_zuletzt));
+  document.getElementById("aufrufe").innerHTML = offen.length
+    ? `<p>${offen.length} von ${ms.length} haben ihren Link geöffnet.</p><table><tr><th>Name</th><th>Gruppe</th><th>Erstmals</th><th>Zuletzt</th><th class="num">Aufrufe</th></tr>
+      ${offen.map((m) => `<tr><td>${esc(anzeigeName(m))}</td><td>${esc(m.gruppe)}</td><td>${zeit(m.link_zuerst)}</td><td>${zeit(m.link_zuletzt)}</td><td class="num">${m.link_aufrufe}</td></tr>`).join("")}</table>`
+    : "<p>Noch niemand.</p>";
   const zeichne = () => {
     const g = document.getElementById("g").value;
     const l = ms.filter((m) => !g || m.gruppe === g);
